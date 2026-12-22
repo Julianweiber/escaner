@@ -66,6 +66,7 @@ tr.nuevo td{animation:nuevo 1.2s ease-out}
 td.n{font-family:var(--mono);text-align:right;white-space:nowrap}
 .qty{display:inline-flex;align-items:center;gap:2px;background:var(--paper);border-radius:9px}
 .qty button{border:0;background:none;width:28px;height:28px;font:700 16px var(--body);color:var(--azul);cursor:pointer}
+.qty input{width:54px;padding:5px 2px;border-radius:7px;text-align:center;font:700 15px var(--mono)}
 .empty{color:var(--muted);text-align:center;padding:30px 0}
 .total{display:flex;justify-content:space-between;align-items:baseline}
 .big{font:800 40px var(--display);background:linear-gradient(transparent 58%,var(--marker) 58%,var(--marker) 92%,transparent 92%);padding:0 4px}
@@ -206,6 +207,7 @@ img.logo{background:#fff;object-fit:cover;border-radius:50%;width:52px;height:52
       <label class="label" for="scan">Escaneá o escribí el código o el nombre</label>
       <input id="scan" autocomplete="off" placeholder="779…" style="margin-top:6px">
     </div>
+    <button class="btn ghost" id="btnRapida" type="button">⚡ Venta rápida (título y precio)</button>
     <div class="results" id="results" hidden></div>
     <div id="error" class="err" hidden></div>
     <div id="paneTicket"><table><tbody id="lineas"></tbody></table></div>
@@ -367,6 +369,21 @@ img.logo{background:#fff;object-fit:cover;border-radius:50%;width:52px;height:52
     <div id="barErr" class="err" hidden></div>
     <div class="row2"><button class="btn ghost" type="button" id="barCancelar">Cancelar</button><button class="btn" type="submit" id="barGuardar">Guardar</button></div>
     <button class="btn ghost small" type="button" id="barBorrar" style="color:var(--bad)">Borrar producto</button>
+  </form>
+</div>
+
+<!-- Venta rápida: título y precio, sin cargar el producto antes -->
+<div class="modal" id="vrModal" hidden>
+  <form class="box" id="vrForm" autocomplete="off">
+    <h2>Venta rápida</h2>
+    <div><label class="label" for="vrNombre">Título</label><input id="vrNombre" maxlength="80" placeholder="Ej: Fotocopias" style="margin-top:6px"></div>
+    <div class="row2">
+      <div><label class="label" for="vrPrecio">Precio por unidad</label><input id="vrPrecio" inputmode="decimal" placeholder="$" style="margin-top:6px;font:700 22px var(--mono)"></div>
+      <div><label class="label" for="vrCant">Cantidad</label><input id="vrCant" inputmode="numeric" value="1" style="margin-top:6px;font:700 22px var(--mono)"></div>
+    </div>
+    <div class="hint">Poné el precio de lista: el descuento o recargo del medio de pago se aplica igual que al resto.</div>
+    <div id="vrErr" class="err" hidden></div>
+    <div class="row2"><button class="btn ghost" type="button" id="vrCancelar">Cancelar</button><button class="btn" type="submit">Agregar al ticket</button></div>
   </form>
 </div>
 
@@ -533,7 +550,8 @@ let resaltar=null;
 function agregar(p){
   if(modo==='consulta'){$('#lookup').innerHTML=(p.imagen?`<img src="${esc(p.imagen)}" alt="" style="width:100%;max-height:220px;object-fit:contain;border-radius:12px;background:#fff;margin-bottom:10px">`:'')+`<span class="m">${p.codigo} · ${p.categoria}</span><div class="p">${ars(p.precio)}</div><div class="n">${p.nombre}</div><span class="m">${p.stock>0?p.stock+' en stock'+(p.stock<p.minimo?' · reponer':''):'stock sin contar'}</span><div style="margin-top:12px"><button class="btn ghost small" data-bar="${esc(p.codigo)}">✎ Editar producto${p.barras||p.rapido?' · '+esc([p.barras,p.rapido].filter(Boolean).join(' · ')):''}</button></div>`;return}
   if(!(p.precio>0)){pedirPrecio(p);return}
-  const it=carrito.find(c=>c.codigo===p.codigo);if(it)it.cantidad++;else carrito.push({codigo:p.codigo,cantidad:1,precio:0});resaltar=p.codigo;render()}
+  const it=carrito.find(c=>c.codigo===p.codigo&&!c.rapida);if(it)it.cantidad++;else carrito.push({codigo:p.codigo,cantidad:1,precio:0});resaltar=p.codigo;render()}
+let nroLinea=0; // cada renglón tiene su número: un mismo título puede ir dos veces con distinto precio
 const pu=c=>c.precio||prod(c.codigo).precio;
 const pctMedio=m=>Number((cfg.ajustes||{})[m]||0);
 const subtotal=()=>carrito.reduce((s,c)=>s+pu(c)*c.cantidad,0);
@@ -541,9 +559,13 @@ const extra=()=>Math.min(100,Number(String($('#extraPct').value).replace(/\D/g,'
 const conMedio=()=>carrito.reduce((s,c)=>s+Math.round(pu(c)*(1+pctMedio(medio)/100))*c.cantidad,0);
 const total=()=>carrito.reduce((s,c)=>s+Math.round(pu(c)*(1+pctMedio(medio)/100)*(1+extra()/100))*c.cantidad,0);
 const etiqPct=p=>p?(p>0?'+':'−')+Math.abs(p)+'%':'';
+const sinStock=c=>{const p=prod(c.codigo);return p&&p.stock>0&&p.stock-c.cantidad<0?' <small style="color:var(--bad)">sin stock</small>':''};
+const celdaPrecio=c=>`<button class="pedit" data-pr="${c.k}" title="Cambiar precio solo en esta venta">${ars(pu(c)*c.cantidad)}${c.cantidad>1||c.precio?`<small>${ars(pu(c))} c/u${c.precio&&!c.rapida?' ✎':''}</small>`:''}</button>`;
 function render(){
-  $('#lineas').innerHTML=carrito.length?carrito.map(c=>{const p=prod(c.codigo);return`<tr class="${c.codigo===resaltar?'nuevo':''}"><td><button class="ledit" data-ed="${esc(c.codigo)}" title="Editar producto">${esc(p.nombre)} <span>✎</span></button>${p.stock>0&&p.stock-c.cantidad<0?' <small style="color:var(--bad)">sin stock</small>':''}</td><td><span class="qty"><button data-d="-1" data-c="${c.codigo}">−</button>${c.cantidad}<button data-d="1" data-c="${c.codigo}">+</button></span></td><td class="n"><button class="pedit" data-pr="${c.codigo}" title="Cambiar precio solo en esta venta">${ars(pu(c)*c.cantidad)}${c.cantidad>1||c.precio?`<small>${ars(pu(c))} c/u${c.precio?' ✎':''}</small>`:''}</button></td></tr>`}).join(''):'<tr><td class="empty">Escaneá el primer artículo, con la lectora o con el celular</td></tr>';
-  resaltar=null;
+  carrito.forEach(c=>{if(!c.k)c.k=++nroLinea});
+  $('#lineas').innerHTML=carrito.length?carrito.map(c=>{const p=prod(c.codigo);return`<tr class="${c.codigo&&c.codigo===resaltar||c.k===resaltar?'nuevo':''}"><td>${c.rapida||!p?`${esc(c.nombre)} <small style="color:var(--muted)">⚡ venta rápida</small>`:`<button class="ledit" data-ed="${esc(c.codigo)}" title="Editar producto">${esc(p.nombre)} <span>✎</span></button>${sinStock(c)}`}</td><td><span class="qty"><button data-d="-1" data-k="${c.k}">−</button><input data-q="${c.k}" inputmode="numeric" autocomplete="off" value="${c.cantidad}" aria-label="Cantidad"><button data-d="1" data-k="${c.k}">+</button></span></td><td class="n">${celdaPrecio(c)}</td></tr>`}).join(''):'<tr><td class="empty">Escaneá el primer artículo, con la lectora o con el celular</td></tr>';
+  resaltar=null;renderTotal()}
+function renderTotal(){
   $('#editBox').hidden=!editando;
   const t=total(),faltaCli=medio==='Fiado'&&!cliente,pm=pctMedio(medio);
   const ex=extra(),sb=subtotal(),cm=conMedio(),dif=(a)=>(a<0?'−':'+')+ars(Math.abs(a));
@@ -586,19 +608,59 @@ scan.addEventListener('keydown',e=>{if(e.key!=='Enter')return;e.preventDefault()
   else if(/^\d{4,}$/.test(v)){scan.value='';$('#results').hidden=true;pedirAlta(v)}
   else{scan.value='';$('#results').hidden=true;abrirAlta('',v)}});
 scan.addEventListener('input',()=>{const q=scan.value.trim(),r=buscar(q),box=$('#results');if(q.length<2||/^\d+$/.test(q)){box.hidden=true;return}
-  box.innerHTML=`<div class="rcount">${r.length?r.length+(r.length>=200?'+':'')+' resultado'+(r.length===1?'':'s'):'Sin resultados'}</div>`+r.map(p=>`<div class="rrow"><button data-c="${esc(p.codigo)}">${p.imagen?`<img class="thumb" src="${esc(p.imagen)}" alt="" loading="lazy">`:'<i class="thumb"></i>'}<span>${esc(p.nombre)}</span><b>${p.precio>0?ars(p.precio):'sin precio'}</b></button><button class="bar" data-bar="${esc(p.codigo)}" title="Editar o borrar el producto">✎ Editar</button></div>`).join('')+`<div class="rrow"><button data-crear="1" style="color:var(--azul);font-weight:700"><span>+ Crear "${esc(q)}"</span><b></b></button></div>`;box.hidden=false});
-$('#results').onclick=e=>{if(e.target.closest('[data-crear]')){const q=scan.value.trim();scan.value='';$('#results').hidden=true;abrirAlta('',q);return}
+  box.innerHTML=`<div class="rcount">${r.length?r.length+(r.length>=200?'+':'')+' resultado'+(r.length===1?'':'s'):'Sin resultados'}</div>`+r.map(p=>`<div class="rrow"><button data-c="${esc(p.codigo)}">${p.imagen?`<img class="thumb" src="${esc(p.imagen)}" alt="" loading="lazy">`:'<i class="thumb"></i>'}<span>${esc(p.nombre)}</span><b>${p.precio>0?ars(p.precio):'sin precio'}</b></button><button class="bar" data-bar="${esc(p.codigo)}" title="Editar o borrar el producto">✎ Editar</button></div>`).join('')+`<div class="rrow"><button data-crear="1" style="color:var(--azul);font-weight:700"><span>+ Crear "${esc(q)}"</span><b></b></button></div><div class="rrow"><button data-rapida="1" style="color:var(--azul);font-weight:700"><span>⚡ Venta rápida "${esc(q)}"</span><b></b></button></div>`;box.hidden=false});
+$('#results').onclick=e=>{if(e.target.closest('[data-rapida]')){const q=scan.value.trim();scan.value='';$('#results').hidden=true;abrirRapida(q);return}
+  if(e.target.closest('[data-crear]')){const q=scan.value.trim();scan.value='';$('#results').hidden=true;abrirAlta('',q);return}
   const bb=e.target.closest('[data-bar]');if(bb){editarBarras(prod(bb.dataset.bar));return}
   const b=e.target.closest('[data-c]');if(!b)return;agregar(prod(b.dataset.c));scan.value='';$('#results').hidden=true;scan.focus()};
 $('#lineas').onclick=e=>{const ed=e.target.closest('[data-ed]');if(ed){editarBarras(prod(ed.dataset.ed));return}
   const pr=e.target.closest('[data-pr]');
-  if(pr){const it=carrito.find(c=>c.codigo===pr.dataset.pr),td=pr.parentNode;
+  if(pr){const it=carrito.find(c=>c.k===+pr.dataset.pr),td=pr.parentNode;
     td.innerHTML=`<input class="input" type="number" inputmode="numeric" min="1" value="${pu(it)}" style="width:110px;text-align:right" title="Precio por unidad">`;
     const inp=td.firstChild;inp.focus();inp.select();let hecho=false;
     const fin=ok=>{if(hecho)return;hecho=true;const v=Math.round(+inp.value);
-      if(ok&&v>0)it.precio=v===prod(it.codigo).precio?0:v;render();scan.focus()};
+      if(ok&&v>0)it.precio=!it.rapida&&v===prod(it.codigo).precio?0:v;render();scan.focus()};
     inp.onkeydown=k=>{if(k.key==='Enter')fin(true);if(k.key==='Escape')fin(false)};inp.onblur=()=>fin(true);return}
-  const b=e.target.closest('[data-c]');if(!b)return;const it=carrito.find(c=>c.codigo===b.dataset.c);it.cantidad+=+b.dataset.d;if(it.cantidad<=0)carrito=carrito.filter(c=>c!==it);render();scan.focus()};
+  const b=e.target.closest('[data-k]');if(!b)return;const it=carrito.find(c=>c.k===+b.dataset.k);if(!it)return;it.cantidad+=+b.dataset.d;if(it.cantidad<=0)carrito=carrito.filter(c=>c!==it);render();scan.focus()};
+/* Cantidad escrita a mano. Se actualiza mientras se escribe, sin redibujar la fila.
+   Si la lectora dispara con el casillero activo, entran más de 5 dígitos: eso es un código, no una cantidad. */
+const lineaQ=i=>carrito.find(c=>c.k===+i.dataset.q);
+$('#lineas').addEventListener('focusin',e=>{const i=e.target;if(!i.dataset.q)return;const c=lineaQ(i);if(c)i.dataset.antes=c.cantidad;i.select()});
+$('#lineas').addEventListener('input',e=>{const i=e.target;if(!i.dataset.q)return;const c=lineaQ(i);if(!c)return;
+  const v=i.value.trim(),n=/^\d{1,5}$/.test(v)?+v:0;c.cantidad=n>0?n:+i.dataset.antes;
+  i.closest('tr').children[2].innerHTML=celdaPrecio(c);renderTotal()});
+$('#lineas').addEventListener('focusout',e=>{const i=e.target;if(!i.dataset.q)return;const c=lineaQ(i);if(c)i.value=c.cantidad});
+$('#lineas').addEventListener('keydown',e=>{const i=e.target;if(!i.dataset.q||e.key!=='Enter')return;e.preventDefault();
+  const v=i.value.trim();render();scan.focus();if(v.length>5){const p=porCodigo(v);if(p)agregar(p);else if(/^\d+$/.test(v))pedirAlta(v)}});
+
+/* ---------- Venta rápida ---------- */
+// El Apps Script y AppSheet necesitan que todo lo vendido exista en Productos. Por eso, al cobrar, el título
+// se guarda como producto en la categoría "Venta rápida"; si ya existe uno con ese nombre, se usa ese.
+const CAT_RAPIDA='Venta rápida';
+const porNombre=n=>productos.find(p=>sinTildes(p.nombre).trim()===sinTildes(n).trim());
+const plata=s=>{s=String(s||'').replace(/[^\d.,]/g,'');const m=s.match(/^(.*)[.,](\d{1,2})$/);return Math.round(m?Number(m[1].replace(/[.,]/g,'')+'.'+m[2]):Number(s.replace(/[.,]/g,'')))||0};
+function abrirRapida(nombre){if(modo!=='cobrar')setModo('cobrar');$('#vrForm').reset();$('#vrErr').hidden=true;$('#vrNombre').value=nombre||'';
+  $('#vrModal').hidden=false;(nombre?$('#vrPrecio'):$('#vrNombre')).focus()}
+function cerrarRapida(){$('#vrModal').hidden=true;scan.focus()}
+$('#btnRapida').onclick=()=>abrirRapida('');
+$('#vrCancelar').onclick=cerrarRapida;
+$('#vrNombre').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('#vrPrecio').focus()}};
+$('#vrForm').onsubmit=e=>{e.preventDefault();const n=$('#vrNombre').value.trim(),p=plata($('#vrPrecio').value),q=num($('#vrCant').value);
+  const err=!n?['Escribí el título.','#vrNombre']:!p?['Poné el precio.','#vrPrecio']:!q||q>99999?['Revisá la cantidad.','#vrCant']:null;
+  if(err){$('#vrErr').textContent=err[0];$('#vrErr').hidden=false;$(err[1]).focus();return}
+  let it=carrito.find(c=>c.rapida&&c.precio===p&&sinTildes(c.nombre)===sinTildes(n));
+  if(it)it.cantidad+=q;else{it={codigo:'',nombre:n,cantidad:q,precio:p,rapida:true,k:++nroLinea};carrito.push(it)}
+  resaltar=it.k;render();cerrarRapida()};
+// Deja cada renglón rápido con el código de un producto de la planilla. Crea de a uno los que falten.
+function prepararRapidas(ok,fail){
+  const c=carrito.find(x=>x.rapida&&!x.codigo);if(!c)return ok();
+  const usar=p=>{c.codigo=p.codigo;prepararRapidas(ok,fail)},ya=porNombre(c.nombre);
+  if(ya)return usar(ya);
+  google.script.run.withSuccessHandler(p=>{productos.push({codigo:p.codigo,barras:'',rapido:'',nombre:p.nombre,precio:p.precio,categoria:p.categoria,marca:'',stock:p.stock,minimo:p.minimo,costo:0,margen:null,proveedor:''});usar(p)})
+    // Pudo crearse en otra caja o en un intento que se cortó: se vuelve a leer la planilla antes de avisar.
+    .withFailureHandler(e=>google.script.run.withSuccessHandler(d=>{productos=d.productos;const p=porNombre(c.nombre);if(p)usar(p);else fail(e)}).withFailureHandler(()=>fail(e)).getData())
+    .crearProducto(pin,{codigo:'',nombre:c.nombre,categoria:CAT_RAPIDA,proveedor:'',marca:'',costo:0,precio:c.precio,stock:0,minimo:0,rapido:''})}
+
 $('#medios').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;medio=b.dataset.m;render();
   if(medio==='Fiado'){dibujarCliente();if(!cliente)$('#cliQ').focus()}};
 $('#paga').oninput=vuelto;
@@ -610,6 +672,8 @@ $('#mCobrar').onclick=()=>setModo('cobrar');$('#mConsulta').onclick=()=>setModo(
 
 /* ---------- Cobro ---------- */
 $('#cobrar').onclick=()=>{if(ocupado)return;ocupado=true;render();
+  prepararRapidas(registrar,e=>{ocupado=false;render();mostrarError(e)})};
+function registrar(){
   google.script.run.withSuccessHandler(v=>{ocupado=false;
     if(v.cliente){const c=clientes.find(x=>x.nombre===v.cliente);if(c){c.fiado+=v.total;v.deuda=c.fiado}}
     if(presVenta){const idp=presVenta;presVenta=null;google.script.run.withSuccessHandler(()=>{const x=presupuestos.find(q=>q.id===idp);if(x){x.estado='Vendido';x.venta=v.id}}).estadoPresupuesto(pin,idp,'Vendido',v.id)}
@@ -618,7 +682,7 @@ $('#cobrar').onclick=()=>{if(ocupado)return;ocupado=true;render();
     if(editando){editando=null;cargar();if(v.avisoReemplazo)mostrarError(v.avisoReemplazo)}
     render();resumen()})
   .withFailureHandler(e=>{ocupado=false;render();mostrarError(e)})
-  .registrarVenta({pin:pin,items:carrito,medio:medio,cliente:cliente?cliente.nombre:'',facturar:$('#facturar').checked,reemplaza:editando||'',extra:extra()})};
+  .registrarVenta({pin:pin,items:carrito.map(c=>({codigo:c.codigo,cantidad:c.cantidad,precio:c.precio})),medio:medio,cliente:cliente?cliente.nombre:'',facturar:$('#facturar').checked,reemplaza:editando||'',extra:extra()})}
 $('#editCancelar').onclick=()=>{editando=null;presVenta=null;carrito=[];medio='Efectivo';cliente=null;dibujarCliente();render();scan.focus()};
 
 function mostrarTicket(v){const f=v.factura,fecha=new Date(v.fecha).toLocaleString('es-AR');
@@ -642,6 +706,7 @@ $('#nueva').onclick=()=>{$('#modal').hidden=true;if(!$('#cliModal').hidden)retur
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('#prodModal').hidden){cerrarAlta();return}
   if(!$('#modal').hidden){$('#modal').hidden=true;return}
   if(!$('#barModal').hidden){$('#barModal').hidden=true;scan.focus();return}
+  if(!$('#vrModal').hidden){cerrarRapida();return}
   if(!$('#spModal').hidden){$('#spModal').hidden=true;scan.focus();return}
   if(!$('#presModal').hidden){if(!$('#prRes').hidden){$('#prRes').hidden=true;return}$('#presModal').hidden=true;scan.focus();return}
   if(!$('#precModal').hidden){cerrarPrecios();return}
